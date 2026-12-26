@@ -28,6 +28,7 @@ use h1c_barre::messages::empiler;
 use h1c_barre::modes::{COMBAT, consigne};
 use h1c_barre::parole::{self, Humeur, Parole};
 use h1c_barre::plan::Cadre;
+use h1c_barre::rangee::Entree;
 use h1c_barre::regles::Regle;
 use h1c_barre::spectre::{BANDES, lisser};
 use h1c_barre::temps::Mois;
@@ -83,6 +84,7 @@ struct Application {
     panneau: HWND,
     fenetre_dock: HWND,
     seuil: HWND,
+    entree: Entree,
     verre: HWND,
     s_dock: Surface,
     dock: Dock,
@@ -1709,11 +1711,16 @@ fn recevoir_ordre(l: LPARAM) -> bool {
 unsafe extern "system" fn seuil(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
         WM_MOUSEMOVE => {
-            unsafe { SetTimer(Some(h), ENTREE, 80, None) };
+            let mut neuve = false;
+            avec(|a| neuve = a.entree.bouge());
+            if neuve {
+                unsafe { SetTimer(Some(h), ENTREE, 80, None) };
+            }
             LRESULT(0)
         }
         WM_TIMER => {
             let mut p = POINT::default();
+            avec(|a| a.entree.sonne());
             unsafe {
                 let _ = KillTimer(Some(h), ENTREE);
                 let _ = GetCursorPos(&mut p);
@@ -2016,6 +2023,7 @@ pub fn lancer(session: bool) -> Result<()> {
             s_dock: Surface::new(&r, fenetre_dock, (320, 34), e)?,
             fenetre_dock,
             seuil: bord,
+            entree: Entree::default(),
             verre,
             dock: Dock::new(),
             place_dock: RECT::default(),

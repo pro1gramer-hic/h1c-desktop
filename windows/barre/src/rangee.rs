@@ -53,6 +53,21 @@ impl Appli {
     }
 }
 
+#[derive(Default)]
+pub struct Entree {
+    armee: bool,
+}
+
+impl Entree {
+    pub fn bouge(&mut self) -> bool {
+        !std::mem::replace(&mut self.armee, true)
+    }
+
+    pub fn sonne(&mut self) {
+        self.armee = false;
+    }
+}
+
 pub fn appli_web(id: &str) -> bool {
     id.contains('!') || id.contains("._crx_")
 }
@@ -154,6 +169,16 @@ mod essais {
 
     fn fenetre(h: isize, p: &str) -> Fenetre {
         Fenetre { h, appli: appli(p) }
+    }
+
+    #[test]
+    fn une_souris_qui_bouge_ne_repousse_pas_la_sortie() {
+        let mut e = Entree::default();
+        assert!(e.bouge());
+        assert!(!e.bouge());
+        assert!(!e.bouge());
+        e.sonne();
+        assert!(e.bouge());
     }
 
     #[test]

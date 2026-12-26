@@ -1,0 +1,132 @@
+@property --h1c-b {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 8px;
+}
+
+@media not (forced-colors) {
+  :root {
+    --h1c-encre: #08131c;
+    --h1c-creme: #eef6f8;
+    --h1c-sourd: #9db4bf;
+    --h1c-accent: #8fdcf2;
+    --h1c-releve: #10202b;
+    --h1c-trait: color-mix(in srgb, var(--h1c-accent) 24%, transparent);
+
+    color-scheme: dark !important;
+
+    --border-radius-xsmall: 0px !important;
+    --border-radius-small: 0px !important;
+    --border-radius-medium: 0px !important;
+    --border-radius-large: 0px !important;
+    --border-radius-xlarge: 0px !important;
+    --button-border-radius: 0px !important;
+    --toolbarbutton-border-radius: 0px !important;
+    --tab-border-radius: 0px !important;
+    --popup-border-radius: 0px !important;
+    --urlbar-border-radius: 0px !important;
+    --input-search-border-radius: 0px !important;
+
+    --toolbox-background-color: var(--h1c-encre) !important;
+    --toolbox-background-color-inactive: var(--h1c-encre) !important;
+    --toolbox-background-gradient: none !important;
+    --toolbox-text-color: var(--h1c-creme) !important;
+    --toolbox-text-color-inactive: var(--h1c-sourd) !important;
+    --toolbar-background-color: var(--h1c-encre) !important;
+    --toolbar-text-color: var(--h1c-creme) !important;
+    --toolbarbutton-icon-fill: var(--h1c-creme) !important;
+    --toolbarbutton-icon-fill-attention: var(--h1c-accent) !important;
+    --toolbarbutton-background-color-hover: color-mix(in srgb, var(--h1c-accent) 14%, transparent) !important;
+    --toolbarbutton-background-color-active: color-mix(in srgb, var(--h1c-accent) 24%, transparent) !important;
+    --chrome-content-separator-color: var(--h1c-trait) !important;
+
+    --toolbar-field-background-color: var(--h1c-releve) !important;
+    --toolbar-field-background-color-focus: var(--h1c-releve) !important;
+    --toolbar-field-text-color: var(--h1c-creme) !important;
+    --toolbar-field-text-color-focus: var(--h1c-creme) !important;
+    --toolbar-field-border-color: transparent !important;
+    --toolbar-field-border-color-focus: var(--h1c-accent) !important;
+
+    --tab-background-color: transparent !important;
+    --tab-background-color-hover: color-mix(in srgb, var(--h1c-accent) 8%, transparent) !important;
+    --tab-background-color-selected: var(--h1c-releve) !important;
+    --tab-text-color: var(--h1c-sourd) !important;
+    --tab-text-color-hover: var(--h1c-creme) !important;
+    --tab-text-color-selected: var(--h1c-creme) !important;
+    --tab-border-color-selected-leading: transparent !important;
+    --tab-border-color-selected-trailing: transparent !important;
+
+    --popup-background-color: var(--h1c-encre) !important;
+    --panel-background-color: var(--h1c-encre) !important;
+    --panel-text-color: var(--h1c-creme) !important;
+    --popup-border-color: var(--h1c-trait) !important;
+    --background-color-box: var(--h1c-releve) !important;
+    --background-color-canvas: var(--h1c-encre) !important;
+    --text-color: var(--h1c-creme) !important;
+    --color-accent-primary: var(--h1c-accent) !important;
+    --focus-outline-color: var(--h1c-accent) !important;
+    --link-color: var(--h1c-accent) !important;
+    --link-color-hover: var(--h1c-creme) !important;
+    --sidebar-background-color: var(--h1c-encre) !important;
+    --sidebar-text-color: var(--h1c-creme) !important;
+    --urlbarview-background-color-hover: color-mix(in srgb, var(--h1c-accent) 10%, transparent) !important;
+    --urlbarview-background-color-selected: color-mix(in srgb, var(--h1c-accent) 20%, transparent) !important;
+    --urlbarview-text-color-selected: var(--h1c-creme) !important;
+    --urlbarview-text-color-secondary: var(--h1c-sourd) !important;
+    --urlbarview-text-color-action: var(--h1c-accent) !important;
+  }
+
+  menupopup,
+  panel {
+    color-scheme: dark !important;
+  }
+
+  @media not (-moz-windows-mica-popups) {
+    menupopup,
+    panel:not([type="arrow"]) {
+      --panel-background-color: var(--h1c-encre) !important;
+      --panel-text-color: var(--h1c-creme) !important;
+      --panel-border-color: var(--h1c-trait) !important;
+      --panel-border-radius: 0px !important;
+    }
+  }
+
+  .tabbrowser-tab:is([selected], [multiselected], :hover) .tab-background::after,
+  #urlbar > .urlbar-background::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      linear-gradient(var(--h1c-accent) 0 0) 0 0 / var(--h1c-b) 2px,
+      linear-gradient(var(--h1c-accent) 0 0) 0 0 / 2px var(--h1c-b),
+      linear-gradient(var(--h1c-accent) 0 0) 100% 0 / var(--h1c-b) 2px,
+      linear-gradient(var(--h1c-accent) 0 0) 100% 0 / 2px var(--h1c-b),
+      linear-gradient(var(--h1c-accent) 0 0) 0 100% / var(--h1c-b) 2px,
+      linear-gradient(var(--h1c-accent) 0 0) 0 100% / 2px var(--h1c-b),
+      linear-gradient(var(--h1c-accent) 0 0) 100% 100% / var(--h1c-b) 2px,
+      linear-gradient(var(--h1c-accent) 0 0) 100% 100% / 2px var(--h1c-b);
+    background-repeat: no-repeat;
+    transition: --h1c-b 380ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .tab-background {
+    position: relative;
+  }
+
+  .tabbrowser-tab:not([selected], [multiselected]):hover .tab-background::after {
+    opacity: 0.5;
+  }
+
+  .tabbrowser-tab:is([selected], [multiselected]):hover .tab-background::after,
+  #urlbar:hover > .urlbar-background::after {
+    --h1c-b: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tab-background::after,
+  .urlbar-background::after {
+    transition: none !important;
+  }
+}

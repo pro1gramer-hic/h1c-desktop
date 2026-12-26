@@ -1,0 +1,121 @@
+@property --h1c-b {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 10px;
+}
+
+:root {
+  --h1c-encre: #08131c;
+  --h1c-releve: #10202b;
+  --h1c-haut: #1c323f;
+  --h1c-creme: #eef6f8;
+  --h1c-sourd: #9db4bf;
+  --h1c-accent: #8fdcf2;
+  --h1c-trait: color-mix(in srgb, var(--h1c-accent) 18%, transparent);
+
+  --radius-xs: 0px !important;
+  --radius-sm: 0px !important;
+  --radius-md: 0px !important;
+  --radius-lg: 0px !important;
+  --radius-xl: 0px !important;
+  --radius-xxl: 0px !important;
+}
+
+:is(.theme-dark, .theme-darker, .theme-midnight):not(.custom-user-profile-theme) {
+  --background-base-lowest: var(--h1c-encre) !important;
+  --background-base-lower: var(--h1c-encre) !important;
+  --background-base-low: var(--h1c-encre) !important;
+  --background-surface-high: var(--h1c-releve) !important;
+  --background-surface-higher: var(--h1c-releve) !important;
+  --background-surface-highest: var(--h1c-haut) !important;
+  --app-frame-background: var(--h1c-encre) !important;
+  --chat-background-default: var(--h1c-releve) !important;
+  --channeltextarea-background: var(--h1c-releve) !important;
+  --modal-background: var(--h1c-releve) !important;
+  --card-background-default: var(--h1c-releve) !important;
+  --input-background-default: var(--h1c-encre) !important;
+
+  --background-mod-subtle: color-mix(in srgb, var(--h1c-accent) 6%, transparent) !important;
+  --background-mod-muted: color-mix(in srgb, var(--h1c-accent) 9%, transparent) !important;
+  --background-mod-normal: color-mix(in srgb, var(--h1c-accent) 13%, transparent) !important;
+  --background-mod-strong: color-mix(in srgb, var(--h1c-accent) 18%, transparent) !important;
+  --message-background-hover: color-mix(in srgb, var(--h1c-accent) 4%, transparent) !important;
+
+  --text-default: var(--h1c-creme) !important;
+  --text-strong: var(--h1c-creme) !important;
+  --text-subtle: var(--h1c-sourd) !important;
+  --text-muted: var(--h1c-sourd) !important;
+  --text-link: var(--h1c-accent) !important;
+  --text-brand: var(--h1c-accent) !important;
+  --channels-default: var(--h1c-sourd) !important;
+  --channel-icon: var(--h1c-sourd) !important;
+  --icon-default: var(--h1c-creme) !important;
+  --icon-subtle: var(--h1c-sourd) !important;
+  --icon-muted: var(--h1c-sourd) !important;
+  --interactive-text-default: var(--h1c-sourd) !important;
+  --interactive-text-hover: var(--h1c-creme) !important;
+  --interactive-text-active: var(--h1c-creme) !important;
+
+  --border-subtle: var(--h1c-trait) !important;
+  --border-muted: var(--h1c-trait) !important;
+  --border-normal: var(--h1c-trait) !important;
+  --app-frame-border: var(--h1c-trait) !important;
+  --input-border-default: var(--h1c-trait) !important;
+  --border-focus: var(--h1c-accent) !important;
+
+  --control-brand-foreground: var(--h1c-accent) !important;
+  --control-primary-background-default: var(--h1c-accent) !important;
+  --control-primary-background-hover: #b8eaf7 !important;
+  --control-primary-background-active: #b8eaf7 !important;
+  --control-primary-text-default: var(--h1c-encre) !important;
+  --control-primary-text-hover: var(--h1c-encre) !important;
+  --control-primary-text-active: var(--h1c-encre) !important;
+
+  --scrollbar-auto-thumb: var(--h1c-haut) !important;
+  --scrollbar-auto-track: transparent !important;
+  --scrollbar-thin-thumb: var(--h1c-haut) !important;
+}
+
+[class*="scrollableContainer_"] {
+  border-radius: 0;
+}
+
+[class*="channelTextArea_"],
+[class*="authBox_"] {
+  position: relative;
+}
+
+[class*="channelTextArea_"]:not([class*="channelTextArea_"] *)::after,
+[class*="panels_"]::after,
+[class*="authBox_"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    linear-gradient(var(--h1c-accent) 0 0) 0 0 / var(--h1c-b) 2px,
+    linear-gradient(var(--h1c-accent) 0 0) 0 0 / 2px var(--h1c-b),
+    linear-gradient(var(--h1c-accent) 0 0) 100% 0 / var(--h1c-b) 2px,
+    linear-gradient(var(--h1c-accent) 0 0) 100% 0 / 2px var(--h1c-b),
+    linear-gradient(var(--h1c-accent) 0 0) 0 100% / var(--h1c-b) 2px,
+    linear-gradient(var(--h1c-accent) 0 0) 0 100% / 2px var(--h1c-b),
+    linear-gradient(var(--h1c-accent) 0 0) 100% 100% / var(--h1c-b) 2px,
+    linear-gradient(var(--h1c-accent) 0 0) 100% 100% / 2px var(--h1c-b);
+  background-repeat: no-repeat;
+  transition: --h1c-b 380ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[class*="channelTextArea_"]:is(:hover, :focus-within)::after,
+[class*="panels_"]:hover::after,
+[class*="authBox_"]:hover::after {
+  --h1c-b: 22px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [class*="channelTextArea_"]::after,
+  [class*="panels_"]::after,
+  [class*="authBox_"]::after {
+    transition: none;
+  }
+}

@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+mkdir -p "$HOME/.cache/h1c-ciel"
+cd "$HOME/.cache/h1c-ciel"
+exec "$HOME/.local/bin/claude" "$@"

@@ -1,0 +1,125 @@
+#!/bin/bash
+set -u
+P=${ATELIER_PRISE:-atelier}
+T=(tmux -L "$P" -f "$HOME/.config/atelier/tmux.conf")
+AGENTS=(Claude Codex Agy)
+PLUS=(Grok Kiro)
+
+panneau() { "${T[@]}" list-panes -s -t "=$1:" -F '#{@agent} #{window_name} #{pane_id}' | awk -v a="$2" -v w="$3" '(a == "" ? $1 ~ /^(Claude|Codex|Agy|Grok|Kiro)$/ : $1 == a) && (w == "" || $2 == w) { print $NF; exit }'; }
+
+commande() {
+    case "$1" in
+        Claude) echo "${ATELIER_CLAUDE:-claude}" ;;
+        Codex) echo "${ATELIER_CODEX:-codex}" ;;
+        Agy) echo "${ATELIER_AGY:-agy}" ;;
+        Grok) echo "${ATELIER_GROK:-grok}" ;;
+        Kiro) echo "${ATELIER_KIRO:-kiro-cli}" ;;
+    esac
+}
+
+reserver() {
+    "${T[@]}" new-window -dP -F '#{pane_id}' -t "=$1:" -n reserve -c "$3" "zsh -ic '$(commande "$2"); exec zsh'"
+}
+
+preparer() {
+    local la
+    la=$(reserver "$1" "$2" "$3") || return 1
+    "${T[@]}" set -w -t "$la" @reserve 1 \; set -p -t "$la" @agent "$2" \; set -p -t "$la" @nom "$2"
+    echo "$la"
+}
+
+volet() {
+    local S=$1 V=$2 la plan ici
+    ici=$("${T[@]}" display -p -t "=$S:travail" '#{pane_current_path}')
+    la=$("${T[@]}" list-panes -t "=$S:travail" -F '#{@nom} #{pane_id}' | awk -v v="$V" '$1 == v { print $2; exit }')
+    if [ -n "$la" ]; then
+        [ "$("${T[@]}" display -p -t "=$S:travail" '#{window_panes}')" -gt 1 ] || return 0
+        plan=$("${T[@]}" show -qv -t "=$S:" "@plan$V")
+        "${T[@]}" break-pane -d -n reserve -s "$la" \; set -w -t "$la" @reserve 1 \; set -w -t "$la" @cloche 1
+        [ -n "$plan" ] && "${T[@]}" select-layout -t "=$S:travail" "$plan" 2>/dev/null
+        return 0
+    fi
+    la=$("${T[@]}" list-panes -s -t "=$S:" -F '#{@nom} #{pane_id}' | awk -v v="$V" '$1 == v { print $2; exit }')
+    if [ -z "$la" ]; then
+        if [ "$V" = Salon ]; then
+            la=$("${T[@]}" new-window -dP -F '#{pane_id}' -t "=$S:" -n reserve "$HOME/.local/bin/atelier-salon") || return 1
+        else
+            la=$("${T[@]}" new-window -dP -F '#{pane_id}' -t "=$S:" -n reserve -c "$ici") || return 1
+        fi
+        "${T[@]}" set -p -t "$la" @nom "$V"
+    fi
+    "${T[@]}" set -t "=$S:" "@plan$V" "$("${T[@]}" display -p -t "=$S:travail" "#{window_layout}")"
+    if [ "$V" = Salon ]; then
+        "${T[@]}" join-pane -hf -l 36% -s "$la" -t "=$S:travail"
+    else
+        "${T[@]}" join-pane -vf -l 35% -s "$la" -t "=$S:travail"
+    fi
+    "${T[@]}" select-window -t "=$S:travail" \; select-pane -t "$la"
+}
+
+retrouver() {
+    "${T[@]}" list-windows -t "=$1:" -F '#{window_name}' | grep -qx travail && return
+    "${T[@]}" set -wu -t "=$1:" @reserve \; rename-window -t "=$1:" travail
+}
+
+va() {
+    local S=$1 A=$2 ici la D i
+    retrouver "$S"
+    case "$A" in Salon|Terminal) volet "$S" "$A"; return ;; esac
+    D=$("${T[@]}" display -p -t "=$S:" '#{session_path}') || return 1
+    [ "$("${T[@]}" show -qv -t "=$S:" @tous)" = 1 ] && AGENTS+=("${PLUS[@]}")
+    ici=$(panneau "$S" "" travail)
+    if [ "$A" = suivant ] || [ "$A" = precedent ]; then
+        local nom=Claude
+        [ -n "$ici" ] && nom=$("${T[@]}" display -p -t "$ici" '#{@agent}')
+        for i in "${!AGENTS[@]}"; do [ "${AGENTS[$i]}" = "$nom" ] && break; done
+        [ "$A" = suivant ] && i=$((i + 1)) || i=$((i + ${#AGENTS[@]} - 1))
+        A=${AGENTS[$((i % ${#AGENTS[@]}))]}
+    fi
+    [ -n "$(commande "$A")" ] || return 1
+    la=$(panneau "$S" "$A" "")
+    if [ -z "$la" ]; then
+        la=$(preparer "$S" "$A" "$D") || return 1
+    fi
+    if [ -z "$ici" ]; then
+        "${T[@]}" join-pane -hb -l 62% -s "$la" -t "=$S:travail"
+    elif [ "$la" != "$ici" ]; then
+        "${T[@]}" swap-pane -d -s "$la" -t "$ici"
+    fi
+    "${T[@]}" set -t "=$S:" @actif "$A" \; select-window -t "=$S:travail" \; select-pane -t "$la"
+}
+
+case "${1:-}" in
+    aide|-h|--help)
+        echo "atelier [dossier] [options de claude]   ouvre Claude et un terminal côte à côte"
+        echo "atelier liste                           montre les ateliers ouverts"
+        echo "atelier ferme <nom>                     ferme un atelier"
+        echo "atelier va <atelier> <Claude|Codex|Agy|Terminal|Salon|suivant|precedent>   change d’agent"
+        echo "Dans l’atelier : clique sur les flèches en bas, ou Ctrl+Maj+Gauche et Ctrl+Maj+Droite"
+        echo "Terminal : clique sur Terminal, ou Ctrl+Maj+Haut, pour le déplier ou le replier ; il continue de tourner replié"
+        echo "Encore un terminal : Ctrl+Espace puis | à droite, ou - en bas ; Ctrl+Espace puis q ferme"
+        echo "Salon des amis : clique sur Salon, ou Ctrl+Maj+Bas, pour le déplier ou le replier"
+        exit 0 ;;
+    va) va "${2:?Donne le nom de l’atelier}" "${3:?Donne le nom de l’agent}"; exit ;;
+    liste) "${T[@]}" ls -F '#S  #{session_path}' 2>/dev/null || echo "Aucun atelier ouvert."; exit 0 ;;
+    ferme) "${T[@]}" kill-session -t "=${2:?Donne le nom de l’atelier}"; exit ;;
+esac
+D=$PWD
+if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then D=$1; shift; fi
+D=$(cd "$D" 2>/dev/null && pwd) || { echo "Dossier introuvable."; exit 1; }
+N=${ATELIER_NOM:-$(basename "$D" | tr '.: ' '---')}
+if ! "${T[@]}" has-session -t "=$N" 2>/dev/null; then
+    printf -v C '%q ' "${ATELIER_CLAUDE:-claude}" "$@"
+    G=$("${T[@]}" new-session -dP -F '#{pane_id}' -x "${COLUMNS:-$(tput cols)}" -y "${LINES:-$(tput lines)}" -s "$N" -n travail -c "$D" "zsh -ic '$C; exec zsh'") || exit 1
+    R=$("${T[@]}" split-window -hdP -F '#{pane_id}' -l 38% -t "$G" -c "$D")
+    "${T[@]}" set -p -t "$G" @nom Claude \; set -p -t "$G" @agent Claude \; set -t "=$N:" @actif Claude \; set -p -t "$R" @nom Terminal \; select-pane -t "$G"
+    if [ -n "${ATELIER_TOUS:-}" ]; then
+        "${T[@]}" set -t "=$N:" @tous 1
+        for A in Codex Agy "${PLUS[@]}"; do preparer "$N" "$A" "$D" >/dev/null; done
+    fi
+fi
+if [ -n "${ATELIER_SANS_OUVRIR:-}" ]; then exit 0; fi
+setsid -f "$HOME/.local/bin/h1c-ciel" suivre >/dev/null 2>&1
+case "${TMUX:-}" in */"$P",*) exec "${T[@]}" switch-client -t "=$N" ;; esac
+unset TMUX
+exec "${T[@]}" attach -t "=$N"

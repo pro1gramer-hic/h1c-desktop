@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+set -euo pipefail
+utilisateur=${H1C_UTILISATEUR:-}
+if [[ -z $utilisateur ]]; then
+  profils=(/mnt/c/Users/*/AppData/Local/h1c)
+  utilisateur=${profils[0]%/AppData/Local/h1c}
+fi
+dossier="$utilisateur/AppData/Local/h1c"
+bureaux="$dossier/h1c-bureaux.exe"
+barre="$dossier/h1c-barre.exe"
+systeme=/mnt/c/Windows/System32
+registre="$systeme/reg.exe"
+run='HKCU\Software\Microsoft\Windows\CurrentVersion\Run'
+ici=$PWD
+cd /mnt/c
+
+erreur() { echo "$*" >&2; exit 1; }
+inscrire() { "$registre" add "$run" /v "$1" /t REG_SZ /d "\"$(wslpath -w "$2")\"${3:+ $3}" /f >/dev/null; }
+rayer() { "$registre" delete "$run" /v "$1" /f >/dev/null 2>&1 || true; }
+lancer() { setsid -f "$1" >/dev/null 2>&1 </dev/null; }
+piloter() { "$barre" pilote "$@" </dev/null; }
+powershell() {
+  "$systeme/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -ExecutionPolicy Bypass -Command \
+    "[Console]::OutputEncoding=[Console]::InputEncoding=[Text.UTF8Encoding]::new(\$false); $1" | tr -d '\r'
+}
+confirmer() {
+  local r
+  read -rp "$1 Tape oui : " r </dev/tty || erreur "Il faut un terminal pour confirmer."
+  [[ $r == oui ]] || erreur "Annulé."
+}
+windows_de() { (cd "$ici" && wslpath -w "$(realpath "$1")"); }
+existe() { [[ -e $1 || ( $1 != /* && -e $ici/$1 ) ]]; }
+
+joindre() {
+  local code=0 cle
+  piloter wifi joindre "$@" || code=$?
+  ((code == 3)) || return "$code"
+  read -rsp "Mot de passe du Wi-Fi : " cle </dev/tty
+  echo
+  printf '%s' "$cle" | "$barre" pilote wifi joindre "$@"
+}
+
+photographier() {
+  local vers mission
+  if [[ $# -gt 0 ]]; then
+    vers=$(cd "$ici" && wslpath -w "$(realpath -m "$1")")
+  elif IFS=$'\t' read -r _ _ mission _ 2>/dev/null <"$HOME/.local/state/h1c/cible" && [[ -d $mission ]]; then
+    mkdir -p "$mission/captures"
+    vers="$(wslpath -w "$mission/captures")\\ecran-$(date +%Y-%m-%d_%Hh%Mm%S).png"
+  else
+    mkdir -p "$utilisateur/Pictures/h1c"
+    vers="$(wslpath -w "$utilisateur/Pictures/h1c")\\ecran-$(date +%Y-%m-%d_%Hh%Mm%S).png"
+  fi
+  powershell "Add-Type -AssemblyName System.Drawing,System.Windows.Forms
+Add-Type 'using System.Runtime.InteropServices;public class Q{[DllImport(\"user32\")]public static extern bool SetProcessDPIAware();}'
+[void][Q]::SetProcessDPIAware(); \$b=[Windows.Forms.Screen]::PrimaryScreen.Bounds
+\$i=New-Object Drawing.Bitmap \$b.Width,\$b.Height; \$g=[Drawing.Graphics]::FromImage(\$i)
+\$g.CopyFromScreen(\$b.Location,[Drawing.Point]::Empty,\$b.Size); \$i.Save('${vers//\'/\'\'}')"
+  wslpath -u "$vers"
+}
+
+aide() {
+  cat <<'F'
+Voir
+  h1c etat                         tout le PC en un coup d'œil
+  h1c programmes                   ce qui prend de la mémoire
+  h1c capture [fichier.png]        photo de l'écran
+
+Régler
+  h1c son [40 | +10 | -10 | muet | parle | sorties | sortie nom]
+  h1c lumiere [60 | +10 | -10]
+  h1c energie [eco | equilibre | performance]
+  h1c musique [pause | lecture | suivant | precedent]
+  h1c wifi [on | off | liste | joindre nom]
+  h1c bluetooth [on | off | liste | relier nom]
+  h1c vpn on|off
+  h1c reglage [nom on|off]         réglages de la barre
+
+Applis, fichiers et fenêtres
+  h1c ouvre firefox                une appli, un fichier, un dossier ou un site
+  h1c applis [mot]                 h1c cherche mots
+  h1c fenetres                     la liste numérotée
+  h1c fenetre | ferme | reduis | agrandis | arrete  numéro ou nom
+
+Clavier, souris et presse-papiers
+  h1c dans firefox touche ctrl+t   agir dans une autre fenêtre
+  h1c dans firefox ecris bonjour
+  h1c touche entree | clic [droit] [x y] | souris [x y] | defile haut|bas
+  h1c copie [texte]                h1c colle
+
+Bureau
+  h1c bureau 1-9                   h1c bureaux on|off
+  h1c barre on|off                 h1c palette fond|arcade|modele
+  h1c mode normal|ctf [épreuve]|ia|code|jeu|focus|nuit|combat [minutes]
+  h1c veille | briefing | accueil | reglages | raccourcis
+  h1c ciel ouvre Spotify           demander à Ciel       h1c ciel stop
+  h1c demarrage on|off
+
+Mission
+  h1c cible [adresse nom | fin]    la mission en cours, $CIBLE et $MISSION dans les terminaux
+  h1c preuve commande              lance la commande et garde sa sortie
+  h1c preuve 'a | b'               avec un tube : toute la ligne entre guillemets
+  h1c rapport [nom] [--pdf]        le rapport de la mission
+                                   journal coupé dans un terminal : H1C_JOURNAL=non
+
+PC
+  h1c docteur [reparer]            vérifie tout h1c, répare ce qui est sans risque
+  h1c verrouille | dors | redemarre | eteins | deconnecte
+  h1c verrouille windows           le verrouillage de Windows, tout de suite
+  h1c code | code retirer          le code de l'écran animé
+  h1c windows commande             n'importe quelle commande PowerShell
+F
+}
+
+choisir_code() {
+  local un deux
+  while :; do
+    read -rsp "Nouveau code (4 à 12 chiffres, sans lettre, différent de ton PIN) : " un || return 1; echo
+    if [[ ! "$un" =~ ^[0-9]{4,12}$ ]]; then echo "Refusé : seulement des chiffres, entre 4 et 12."; continue; fi
+    read -rsp "Encore une fois : " deux || return 1; echo
+    if [[ "$un" != "$deux" ]]; then echo "Les deux codes sont différents, on recommence."; continue; fi
+    "$barre" pilote code <<<"$un" || return 1
+    echo "Verrouille avec Windows + Échap ou « h1c verrouille »."
+    return
+  done
+}
+
+quoi=${1:-aide}
+[[ $# -gt 0 ]] && shift
+case "$quoi ${1:-}" in
+  "bureaux on") lancer "$bureaux" ;;
+  "bureaux off") "$bureaux" ramener ;;
+  "bureau "[1-9]) "$bureaux" aller "$1" || erreur "Les bureaux sont éteints : h1c bureaux on" ;;
+  "barre on") lancer "$barre" ;;
+  "barre off") "$barre" quitter || true ;;
+  "demarrage on") inscrire h1c-bureaux "$bureaux"; inscrire h1c-barre "$barre" demarrage; echo "Les barres et les bureaux s'ouvriront avec Windows." ;;
+  "demarrage off") rayer h1c-bureaux; rayer h1c-barre; echo "Plus rien ne s'ouvrira tout seul." ;;
+  "palette fond" | "palette arcade" | "palette modele") "$barre" palette "$1" ;;
+  "mode "?* | "ciel "?* | "veille " | "briefing " | "accueil " | "reglages " | "raccourcis " | "wifi " | "bluetooth " | "reglage "?*)
+    "$barre" "$quoi" "$@" || erreur "Demande inconnue (h1c aide), ou barre éteinte (h1c barre on)." ;;
+  "code ") choisir_code ;;
+  "code retirer") piloter code retirer ;;
+  "verrouille windows") piloter verrouille ;;
+  "verrouille ") "$barre" verrou || piloter verrouille ;;
+  "wifi joindre") shift; joindre "$@" ;;
+  "arrete "?*) confirmer "Forcer l'arrêt de « $(piloter vise "$@") » ? Le travail non enregistré sera perdu."; piloter arrete "$@" ;;
+  "ouvre "?*) if existe "$*"; then piloter ouvre "$(windows_de "$*")"; else piloter ouvre "$@"; fi ;;
+  "cherche "?*) piloter cherche "$@" | while IFS= read -r f; do wslpath -u "${f%$'\r'}"; done ;;
+  "cible "* | "preuve "* | "rapport "*) cd "$ici"; exec "$HOME/.local/bin/h1c-mission" "$quoi" "$@" ;;
+  "docteur "*) exec "$HOME/.local/bin/h1c-docteur" "$@" ;;
+  "capture "*) photographier "$@" ;;
+  "copie "*) if [[ $# -gt 0 ]]; then printf '%s' "$*"; else cat; fi | powershell 'Set-Clipboard -Value ([Console]::In.ReadToEnd())' ;;
+  "colle ") powershell 'Get-Clipboard -Raw' ;;
+  "redemarre ") confirmer "Redémarrer le PC ?"; "$systeme/shutdown.exe" /r /t 0 ;;
+  "eteins ") confirmer "Éteindre le PC ?"; "$systeme/shutdown.exe" /s /t 0 ;;
+  "deconnecte ") confirmer "Fermer ta session Windows ?"; "$systeme/shutdown.exe" /l ;;
+  "windows "?*) powershell "$*" ;;
+  "aide "* | "-h "* | "--help "*) aide ;;
+  "etat "* | "programmes "* | "son "* | "lumiere "* | "energie "* | "musique "* | "wifi "* | "bluetooth "* | "vpn "* | "reglage "* | "applis "* | "fenetres "* | "fenetre "* | "ferme "* | "reduis "* | "agrandis "* | "dans "* | "ecris "* | "touche "* | "clic "* | "souris "* | "defile "* | "dors "*)
+    piloter "$quoi" "$@" ;;
+  *) echo "« $quoi ${1:-} » : je ne connais pas. Voici ce que je sais faire :" >&2; aide >&2; exit 1 ;;
+esac

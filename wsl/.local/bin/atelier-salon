@@ -1,0 +1,5 @@
+#!/bin/bash
+set -u
+cd "$HOME/relais" || exit 1
+./communaute-start.sh start >/dev/null || echo "Le salon s'ouvre, mais tes amis ne peuvent pas encore le joindre."
+exec python3 -m communaute.terminal

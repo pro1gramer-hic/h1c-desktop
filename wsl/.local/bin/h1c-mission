@@ -1,0 +1,516 @@
+#!/usr/bin/env python3
+import datetime, hashlib, html, ipaddress, json, os, pathlib, re, shlex, subprocess, sys, tempfile, time, unicodedata
+from urllib.parse import quote
+
+
+def profil(choix=os.environ.get("H1C_UTILISATEUR"), racine=pathlib.Path("/mnt/c/Users")):
+    if choix:
+        return pathlib.Path(choix)
+    trouves = sorted(d for d in racine.iterdir() if (d / "AppData/Local/h1c").is_dir())
+    return trouves[0] if trouves else racine / "Public"
+
+
+UTILISATEUR = profil()
+BARRE = UTILISATEUR / "AppData/Local/h1c"
+MISSIONS = UTILISATEUR / "Documents/CTF"
+ETAT = pathlib.Path.home() / ".local/state/h1c/cible"
+FICHE = ".mission.json"
+NAVIGATEURS = [
+    pathlib.Path("/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"),
+    pathlib.Path("/mnt/c/Program Files/Google/Chrome/Application/chrome.exe"),
+]
+ETIQUETTE = r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+RESERVES = r"(?i:con|prn|aux|nul|com\d|lpt\d)(\..*)?"
+IMAGES = {".png", ".jpg", ".jpeg", ".webp"}
+EXTRAIT = 80
+
+
+class Refus(Exception):
+    pass
+
+
+def maintenant():
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def adresse_sure(t):
+    if re.fullmatch(r"[0-9A-Fa-f:.]+(/\d{1,3})?", t):
+        try:
+            ipaddress.ip_network(t, strict=False)
+            return t
+        except ValueError:
+            pass
+    if len(t) <= 253 and re.fullmatch(rf"({ETIQUETTE}\.)*{ETIQUETTE}", t) and not re.fullmatch(r"[\d.]+", t):
+        return t
+    raise Refus("Cette adresse n’est pas valable. Donne une adresse IP, une plage (10.0.0.0/24) ou un nom de machine.")
+
+
+def nom_sur(t):
+    if re.fullmatch(r"\w[\w .-]{0,59}", t) and t[-1] not in " .-" and not re.fullmatch(RESERVES, t):
+        return t
+    raise Refus("Ce nom n’est pas valable : lettres, chiffres, espaces, points et tirets, 60 caractères au plus.")
+
+
+def ecrire(chemin, texte):
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    f, essai = tempfile.mkstemp(dir=chemin.parent)
+    with open(f, "w", encoding="utf-8") as sortie:
+        sortie.write(texte)
+    os.replace(essai, chemin)
+
+
+def en_cours():
+    try:
+        adresse, nom, dossier, debut = ETAT.read_text().rstrip("\n").split("\t")
+    except (OSError, ValueError):
+        return None
+    return {"adresse": adresse, "nom": nom, "dossier": pathlib.Path(dossier), "debut": debut}
+
+
+def fiche(dossier):
+    try:
+        lu = json.loads((dossier / FICHE).read_text())
+        return {c: str(lu[c]) for c in ("adresse", "nom", "debut", "fin")}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"adresse": "", "nom": dossier.name, "debut": "", "fin": ""}
+
+
+def noter_fiche(dossier, **champs):
+    ecrire(dossier / FICHE, json.dumps({**fiche(dossier), **champs}, ensure_ascii=False))
+
+
+def epreuve():
+    try:
+        lignes = dict(l.split("=", 1) for l in (BARRE / "mode").read_text().splitlines() if "=" in l)
+    except OSError:
+        return ""
+    return lignes.get("dossier", "").split("\\")[-1] if lignes.get("mode") == "ctf" else ""
+
+
+def terminer(mission):
+    if mission["dossier"].is_dir():
+        noter_fiche(mission["dossier"], fin=maintenant())
+    (BARRE / "cible").unlink(missing_ok=True)
+    ETAT.unlink()
+
+
+def commencer(adresse, nom):
+    adresse_sure(adresse)
+    nom = nom or epreuve()
+    if not nom:
+        raise Refus("Donne aussi un nom : h1c cible ADRESSE NOM")
+    dossier = MISSIONS / nom_sur(nom)
+    ancienne = en_cours()
+    if ancienne:
+        terminer(ancienne)
+    for sous in ("scans", "butin", "captures", "preuves"):
+        (dossier / sous).mkdir(parents=True, exist_ok=True)
+    (dossier / "notes.md").touch()
+    debut = fiche(dossier)["debut"] or maintenant()
+    noter_fiche(dossier, adresse=adresse, nom=nom, debut=debut, fin="")
+    ecrire(ETAT, f"{adresse}\t{nom}\t{dossier}\t{debut}\n")
+    ecrire(BARRE / "cible", f"{adresse}\t{nom}\n")
+
+
+def montrer(mission):
+    print(f"Cible      {mission['adresse']}")
+    print(f"Mission    {mission['nom']}")
+    print(f"Dossier    {mission['dossier']}")
+    print(f"Depuis     {mission['debut']}")
+
+
+def cible(mots):
+    mission = en_cours()
+    if not mots:
+        if mission:
+            montrer(mission)
+        else:
+            print("Aucune mission en cours. Pour commencer : h1c cible ADRESSE NOM")
+    elif mots == ["fin"]:
+        if not mission:
+            raise Refus("Aucune mission en cours.")
+        terminer(mission)
+        print(f"Mission « {mission['nom']} » terminée. Le dossier est gardé. Rapport : h1c rapport {mission['nom']}")
+    else:
+        commencer(mots[0], " ".join(mots[1:]))
+        montrer(en_cours())
+        print("Tes commandes sont notées dans journal.tsv, mots de passe compris. Couper : H1C_JOURNAL=non")
+        print(f"Pour ranger aussi les téléchargements ici : h1c mode ctf {en_cours()['nom']}")
+    return 0
+
+
+MORCEAU = re.compile(
+    r"\x1b\[(?P<n>[0-9;?<=>:]*)[ -/]*(?P<fin>[@-~])"
+    r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?"
+    r"|\x1b[PX^_].*?\x1b\\"
+    r"|\x1b[ -/]*[0-~]?"
+    r"|(?P<geste>[\r\b])"
+    r"|(?P<texte>[^\x1b\r\b]+)"
+)
+
+
+def visible(t):
+    return "".join(c for c in t if c in "\t\n" or unicodedata.category(c) not in ("Cc", "Cf", "Cs"))
+
+
+def rejouer(ligne):
+    cases, pos = [], 0
+    for m in MORCEAU.finditer(ligne):
+        if m["texte"]:
+            texte = visible(m["texte"])
+            cases += " " * (pos - len(cases))
+            cases[pos : pos + len(texte)] = texte
+            pos += len(texte)
+        elif m["geste"]:
+            pos = 0 if m["geste"] == "\r" else max(0, pos - 1)
+        elif m["fin"] == "K":
+            if m["n"] in ("", "0"):
+                del cases[pos:]
+            else:
+                cases[: len(cases) if m["n"] == "2" else pos] = " " * (len(cases) if m["n"] == "2" else pos)
+        elif m["fin"] in ("C", "D", "G"):
+            n = min(int(m["n"]) if m["n"].isdigit() else 1, 999)
+            pos = {"C": pos + n, "D": max(0, pos - n), "G": max(0, n - 1)}[m["fin"]]
+    return "".join(cases).rstrip()
+
+
+def nettoyer(brut):
+    texte = "\n".join(map(rejouer, brut.split("\n"))).rstrip("\n")
+    return texte + "\n" if texte else ""
+
+
+def sans_cadre(brut):
+    corps = brut.partition("\n")[2]
+    debut, _, fin = corps.rstrip("\n").rpartition("\n")
+    return debut if "[COMMAND_EXIT_CODE=" in fin else corps
+
+
+def coder(t):
+    return t.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t")
+
+
+def decoder(t):
+    return re.sub(r"\\([\\nt])", lambda m: {"\\": "\\", "n": "\n", "t": "\t"}[m[1]], t)
+
+
+def preuve(mots):
+    if not mots:
+        raise Refus("Donne une commande : h1c preuve nmap -sV $CIBLE")
+    mission = en_cours()
+    if not mission or not mission["dossier"].is_dir():
+        raise Refus("Aucune mission en cours, rien n’a été lancé. Commence par : h1c cible ADRESSE NOM")
+    ligne = mots[0] if len(mots) == 1 else shlex.join(mots)
+    quand = maintenant()
+    with tempfile.TemporaryDirectory() as salle:
+        brut = pathlib.Path(salle) / "brut"
+        depart = time.monotonic()
+        code = subprocess.run(
+            ["script", "-qefc", ligne, brut],
+            env={**os.environ, "SHELL": "/usr/bin/zsh", "CIBLE": mission["adresse"], "MISSION": str(mission["dossier"])},
+        ).returncode  # fmt: skip
+        duree = time.monotonic() - depart
+        corps = nettoyer(sans_cadre(brut.read_bytes().decode("utf-8", "replace")))
+    tete = {
+        "Commande": coder(ligne),
+        "Date": quand,
+        "Cible": mission["adresse"],
+        "Dossier": coder(os.getcwd()),
+        "Code de retour": code,
+        "Durée": f"{duree:.1f} s".replace(".", ","),
+    }
+    outil = re.sub(r"[^a-z0-9]+", "-", os.path.basename(ligne.split()[0]).lower()).strip("-")[:30] or "commande"
+    base = f"{re.sub('[-:]', '', quand).replace(' ', '-')}-{outil}"
+    dossier = mission["dossier"] / "preuves"
+    dossier.mkdir(exist_ok=True)
+    n = 1
+    while (vers := dossier / f"{base}{f'-{n}' if n > 1 else ''}.txt").exists():
+        n += 1
+    ecrire(vers, "".join(f"{c} : {v}\n" for c, v in tete.items()) + "\n" + corps)
+    print(f"Preuve gardée : {vers}", file=sys.stderr)
+    return code
+
+
+def lire_preuve(chemin):
+    tete, _, corps = chemin.read_text(errors="replace").partition("\n\n")
+    return dict(l.split(" : ", 1) for l in tete.split("\n") if " : " in l), corps
+
+
+def ports_nmap(texte):
+    hote, ports = "", []
+    for l in texte.splitlines():
+        if m := re.match(r"Nmap scan report for (.+)", l):
+            hote = m[1].strip()
+        elif hote and (m := re.match(r"(\d{1,5})/(tcp|udp|sctp)\s+open\s+(\S+)\s*(.*)", l)):
+            ports.append((hote, int(m[1]), m[2], m[3], m[4].strip()))
+    return ports
+
+
+def fichiers(dossier):
+    trouves = sorted(p for p in dossier.rglob("*") if p.is_file() and not p.is_symlink())
+    return [p for p in trouves if not p.name.startswith(".")]
+
+
+def une_ligne(t):
+    return " ".join(visible(t).split())
+
+
+def md(t):
+    t = re.sub(r"([\\`*_{}\[\]<>#|~&@$^!])", r"\\\1", une_ligne(t))
+    t = re.sub(r"(?i)\b(www)\.", r"\1\\.", t.replace("://", "\\://"))
+    return re.sub(r"^(\d+(?=[.)](?:\s|$))|(?=[-+=]))", r"\1\\", t)
+
+
+def cloture(t):
+    return "`" * max(3, 1 + max(map(len, re.findall("`+", t)), default=0))
+
+
+def empreinte(p):
+    with open(p, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def duree_lisible(s):
+    return f"{s} s" if s < 60 else f"{s // 60} min {s % 60} s" if s < 3600 else f"{s // 3600} h {s // 60 % 60} min"
+
+
+def seule_preuve(commande):
+    lecteur = shlex.shlex(commande, posix=True, punctuation_chars=True)
+    try:
+        mots = list(lecteur)
+    except ValueError:
+        return False
+    return mots[:2] == ["h1c", "preuve"] and not any(set(m) <= set("();<>|&") for m in mots if m)
+
+
+def journal(dossier):
+    try:
+        lignes = (dossier / "journal.tsv").read_text(errors="replace").splitlines()
+    except OSError:
+        return []
+    faits = []
+    for l in lignes:
+        if m := re.fullmatch(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\t(\d+)\t(\d+)\t[^\t]*\t([^\t]+)", l):
+            commande = decoder(m[4])
+            if not seule_preuve(commande):
+                faits.append((m[1], m[2], duree_lisible(int(m[3])), commande))
+    return faits
+
+
+def notes(dossier):
+    try:
+        texte = visible((dossier / "notes.md").read_text(errors="replace"))
+    except OSError:
+        return []
+    blocs = []
+    for i, morceau in enumerate(re.split(r"(?m)^```.*\n?", texte)):
+        if i % 2:
+            blocs.append(("code", morceau.rstrip("\n")))
+            continue
+        for l in filter(str.strip, morceau.split("\n")):
+            if m := re.match(r"#+\s+(.+)", l):
+                blocs.append(("titre", 3, m[1]))
+            elif m := re.match(r"\s*[-*+]\s+(.+)", l):
+                blocs.append(("point", m[1]))
+            else:
+                blocs.append(("texte", l))
+    return blocs
+
+
+def tableau_fichiers(dossier, liste):
+    lignes = [(str(p.relative_to(dossier)), f"{p.stat().st_size} o", empreinte(p)) for p in liste]
+    return ("table", ("Fichier", "Taille", "SHA-256"), lignes)
+
+
+def contenu(dossier, nom):
+    f = fiche(dossier)
+    preuves = []
+    for p in fichiers(dossier / "preuves"):
+        tete, corps = lire_preuve(p)
+        preuves.append((tete.get("Date", ""), p, tete, corps))
+    ports = {}
+    sources = [(p.name, corps) for _, p, _, corps in preuves]
+    sources += [(p.name, p.read_text(errors="replace")) for p in fichiers(dossier / "scans") if p.suffix in (".nmap", ".txt")]
+    for source, texte in sources:
+        for hote, port, proto, service, version in ports_nmap(texte):
+            ancien = ports.get((hote, port, proto))
+            if not ancien or version and not ancien[1]:
+                ports[hote, port, proto] = (service, version, source)
+    faits = journal(dossier)
+    for quand, _, tete, _ in preuves:
+        commande = decoder(tete.get("Commande", ""))
+        faits.append((quand, tete.get("Code de retour", ""), tete.get("Durée", ""), commande))
+    faits.sort()
+    butin = fichiers(dossier / "butin")
+    a_nous = {"notes.md", "journal.tsv", f"rapport-{nom}.md", f"rapport-{nom}.pdf"}
+    recus = [p for p in fichiers(dossier) if p.parent == dossier and p.name not in a_nous]
+    captures = [p for p in fichiers(dossier / "captures") if p.suffix.lower() in IMAGES]
+
+    blocs = [
+        ("table", ("Mission", nom), [
+            ("Cible", f["adresse"] or "non précisée"),
+            ("Début", f["debut"] or "inconnu"),
+            ("Fin", f["fin"] or "en cours"),
+            ("Commandes", str(len(faits))),
+            ("Ports ouverts", str(len(ports))),
+            ("Butin", f"{len(butin)} fichier(s)"),
+        ]),
+        ("titre", 2, "Ports ouverts"),
+    ]  # fmt: skip
+    if ports:
+        lignes = [(h, f"{p}/{t}", s, v, d) for (h, p, t), (s, v, d) in sorted(ports.items())]
+        blocs.append(("table", ("Machine", "Port", "Service", "Version", "Source"), lignes))
+    else:
+        blocs.append(("texte", "Aucun port trouvé dans les sorties nmap de la mission."))
+    blocs.append(("titre", 2, "Chronologie"))
+    if faits:
+        blocs.append(("table", ("Date", "Code", "Durée", "Commande"), faits))
+    else:
+        blocs.append(("texte", "Aucune commande notée."))
+    if preuves:
+        blocs.append(("titre", 2, "Preuves"))
+    for quand, p, tete, corps in sorted(preuves, key=lambda x: x[:2]):
+        lignes = visible(corps).rstrip("\n").split("\n")
+        blocs.append(("titre", 3, decoder(tete.get("Commande", p.name))))
+        blocs.append(("texte", f"{quand}, code {tete.get('Code de retour', '?')}, durée {tete.get('Durée', '?')}"))
+        blocs.append(("code", "\n".join(lignes[:EXTRAIT])) if corps.strip() else ("texte", "Aucune sortie."))
+        if len(lignes) > EXTRAIT:
+            blocs.append(("texte", f"{len(lignes) - EXTRAIT} ligne(s) de plus dans preuves/{p.name}"))
+    blocs.append(("titre", 2, "Butin"))
+    blocs.append(tableau_fichiers(dossier, butin) if butin else ("texte", "Rien dans le dossier butin."))
+    if recus:
+        blocs += [("titre", 2, "Fichiers téléchargés"), tableau_fichiers(dossier, recus)]
+    if captures:
+        blocs.append(("titre", 2, "Captures"))
+        blocs += [("image", str(p.relative_to(dossier))) for p in captures]
+    blocs.append(("titre", 2, "Notes"))
+    return blocs + (notes(dossier) or [("texte", "Aucune note.")])
+
+
+def markdown_de(nom, blocs):
+    def rang(cases):
+        return "| " + " | ".join(map(md, cases)) + " |"
+
+    t = [f"# Rapport de mission : {md(nom)}", ""]
+    for genre, *reste in blocs:
+        if genre == "titre":
+            t += ["#" * reste[0] + " " + md(reste[1])]
+        elif genre == "table":
+            t += [rang(reste[0]), "|" + "---|" * len(reste[0]), *map(rang, reste[1])]
+        elif genre == "code":
+            t += [cloture(reste[0]) + "texte", reste[0], cloture(reste[0])]
+        elif genre == "image":
+            t += [f"![{md(reste[0])}]({quote(reste[0])})"]
+        else:
+            t += [("- " if genre == "point" else "") + md(reste[0])]
+        t.append("")
+    return "\n".join(t)
+
+
+STYLE = """
+@page { size: A4; margin: 18mm 16mm; }
+body { font: 10.5pt/1.5 "Segoe UI", sans-serif; color: #1b1c24; margin: 0; }
+h1 { font-size: 22pt; line-height: 1.2; margin: 0 0 14pt; }
+h2 { font-size: 14pt; margin: 22pt 0 8pt; break-after: avoid; }
+h3 { font-size: 11pt; margin: 14pt 0 4pt; break-after: avoid; overflow-wrap: anywhere; }
+p { margin: 4pt 0; overflow-wrap: anywhere; }
+table { border-collapse: collapse; width: 100%; font-size: 9pt; }
+th, td { border-bottom: 1px solid #d5d7e0; padding: 4pt 8pt 4pt 0; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+th { color: #555a6b; font-weight: 600; }
+td { font-family: Consolas, monospace; }
+.court { white-space: nowrap; }
+tr { break-inside: avoid; }
+pre { font: 8.5pt/1.4 Consolas, monospace; background: #f3f4f8; padding: 8pt 10pt; white-space: pre-wrap; overflow-wrap: anywhere; }
+img { max-width: 100%; max-height: 220mm; }
+"""
+
+
+def html_de(nom, blocs):
+    e = html.escape
+
+    def rang(cases, balise):
+        propres = [une_ligne(c) for c in cases]
+        courts = [' class="court"' if len(c) <= 20 else "" for c in propres]
+        return "<tr>" + "".join(f"<{balise}{k}>{e(c)}</{balise}>" for c, k in zip(propres, courts)) + "</tr>"
+
+    titre = f"Rapport de mission : {e(nom)}"
+    t = [
+        '<!doctype html><html lang="fr"><head><meta charset="utf-8">',
+        '<meta http-equiv="Content-Security-Policy" '
+        "content=\"default-src 'none'; img-src file:; style-src 'unsafe-inline'\">",
+        f"<title>{titre}</title><style>{STYLE}</style></head><body><h1>{titre}</h1>",
+    ]
+    for genre, *reste in blocs:
+        if genre == "titre":
+            t.append(f"<h{reste[0]}>{e(une_ligne(reste[1]))}</h{reste[0]}>")
+        elif genre == "table":
+            corps = "".join(rang(l, "td") for l in reste[1])
+            t.append(f"<table><thead>{rang(reste[0], 'th')}</thead><tbody>{corps}</tbody></table>")
+        elif genre == "code":
+            t.append(f"<pre>{e(reste[0])}</pre>")
+        elif genre == "image":
+            t.append(f'<p><img src="{quote(reste[0])}" alt=""><br>{e(une_ligne(reste[0]))}</p>')
+        else:
+            t.append(f"<p>{'• ' if genre == 'point' else ''}{e(une_ligne(reste[0]))}</p>")
+    return "\n".join(t) + "</body></html>"
+
+
+def windows(chemin):
+    return subprocess.run(["wslpath", "-w", chemin], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def imprimer(page, vers):
+    navigateur = next((n for n in NAVIGATEURS if n.exists()), None)
+    if not navigateur:
+        raise Refus("Ni Edge ni Chrome n’est installé : le PDF n’a pas été fait, le rapport Markdown est prêt.")
+    vers.unlink(missing_ok=True)
+    adresse = "file:///" + quote(windows(page).replace("\\", "/"), safe="/:")
+    with tempfile.TemporaryDirectory(
+        prefix="h1c-rapport-", dir=UTILISATEUR / "AppData/Local/Temp", ignore_cleanup_errors=True
+    ) as salle:
+        try:
+            subprocess.run(
+                [navigateur, "--headless=new", "--disable-gpu", "--disable-extensions", "--no-first-run",
+                 "--no-pdf-header-footer", f"--user-data-dir={windows(salle)}", f"--print-to-pdf={windows(vers.parent)}\\{vers.name}",
+                 adresse],
+                stdin=subprocess.DEVNULL, capture_output=True, timeout=60,
+            )  # fmt: skip
+        except subprocess.TimeoutExpired:
+            raise Refus("Le navigateur n’a pas répondu en une minute. Ferme le PDF s’il est ouvert, puis recommence.")
+    if not vers.exists():
+        raise Refus("Le navigateur n’a pas créé le PDF. Le rapport Markdown est prêt.")
+
+
+def rapport(mots):
+    en_pdf = "--pdf" in mots
+    nom = " ".join(m for m in mots if m != "--pdf")
+    mission = en_cours()
+    if not nom and not mission:
+        raise Refus("Aucune mission en cours. Donne un nom : h1c rapport NOM")
+    dossier = MISSIONS / nom_sur(nom) if nom else mission["dossier"]
+    if not dossier.is_dir():
+        raise Refus(f"Je ne trouve pas la mission « {dossier.name} » dans {MISSIONS}")
+    blocs = contenu(dossier, dossier.name)
+    vers = dossier / f"rapport-{dossier.name}.md"
+    ecrire(vers, markdown_de(dossier.name, blocs))
+    print(vers)
+    if en_pdf:
+        page = dossier / ".rapport.html"
+        ecrire(page, html_de(dossier.name, blocs))
+        pdf = dossier / f"rapport-{dossier.name}.pdf"
+        try:
+            imprimer(page, pdf)
+        finally:
+            page.unlink()
+        print(pdf)
+    return 0
+
+
+ORDRES = {"cible": cible, "preuve": preuve, "rapport": rapport}
+
+if __name__ == "__main__":
+    try:
+        sys.exit(ORDRES[sys.argv[1]](sys.argv[2:]))
+    except Refus as r:
+        sys.exit(str(r))
+    except OSError as e:
+        sys.exit(f"Impossible de terminer : {e}")

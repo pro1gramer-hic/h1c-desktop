@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+import collections, concurrent.futures, json, os, pathlib, shutil, subprocess, sys, tempfile, time
+
+
+def profil(choix=os.environ.get("H1C_UTILISATEUR"), racine=pathlib.Path("/mnt/c/Users")):
+    if choix:
+        return pathlib.Path(choix)
+    trouves = sorted(d for d in racine.iterdir() if (d / "AppData/Local/h1c").is_dir())
+    return trouves[0] if trouves else racine / "Public"
+
+
+MAISON = pathlib.Path.home()
+UTILISATEUR = profil()
+BARRE = UTILISATEUR / "AppData/Local/h1c"
+MISSION = MAISON / ".local/state/h1c/cible"
+SYSTEME = pathlib.Path("/mnt/c/Windows/System32")
+PYTHON_CIEL = pathlib.Path("/mnt/g/h1c/voix/env/Scripts/python.exe")
+RUN = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
+AUTORISE = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+COMMANDES = ("h1c", "h1c-ciel", "h1c-mission", "h1c-docteur", "h1c-pages", "h1c-tete", "atelier")
+LIGNE = "[ -r ~/.config/h1c/mission.zsh ] && source ~/.config/h1c/mission.zsh"
+MODES = {"normal", "ctf", "ia", "code", "jeu", "focus", "nuit"}
+NAVIGATEURS = ("Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "Program Files/Google/Chrome/Application/chrome.exe")
+SIGNES = {"bon": "\033[32m✔\033[0m", "attention": "\033[33m!\033[0m", "panne": "\033[31m✘\033[0m"}
+
+Constat = collections.namedtuple("Constat", "etat sujet detail reparer", defaults=[None])
+
+
+def lancer(*mots):
+    try:
+        r = subprocess.run(
+            mots, cwd="/mnt/c", stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=20
+        )
+        return r.returncode, r.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return 127, ""
+
+
+def lire(chemin):
+    try:
+        return chemin.read_text(errors="replace")
+    except OSError:
+        return ""
+
+
+def h1c(*mots):
+    return lambda: lancer(MAISON / ".local/bin/h1c", *mots)
+
+
+def programmes():
+    code, taches = lancer(SYSTEME / "tasklist.exe", "/FO", "CSV", "/NH")
+    if code:
+        return [Constat("panne", "Windows", "Windows ne répond pas depuis Ubuntu. Dans PowerShell : wsl --shutdown, puis rouvre.")]
+    vus = []
+    for sujet, nom in (("Barre", "barre"), ("Bureaux", "bureaux")):
+        exe = f"h1c-{nom}.exe"
+        if not (BARRE / exe).exists():
+            vus.append(Constat("panne", sujet, f"Le programme {exe} a disparu : il faut le recompiler depuis dev/h1c."))
+        elif f'"{exe}"' in taches:
+            vus.append(Constat("bon", sujet, "Tourne."))
+        else:
+            vus.append(Constat("panne", sujet, "Ne tourne pas.", h1c(nom, "on")))
+    return vus
+
+
+def pilote():
+    code, _ = lancer(BARRE / "h1c-barre.exe", "pilote", "etat")
+    if code:
+        return [Constat("panne", "Commandes du PC", "« h1c etat » ne répond pas.")]
+    return [Constat("bon", "Commandes du PC", "Répondent.")]
+
+
+def demarrage():
+    presents = lancer(SYSTEME / "reg.exe", "query", RUN)[1]
+    coupes = [l.split() for l in lancer(SYSTEME / "reg.exe", "query", AUTORISE)[1].splitlines() if "h1c-" in l]
+    if not all(n in presents for n in ("h1c-barre ", "h1c-bureaux ")):
+        return [Constat("panne", "Démarrage", "La barre ou les bureaux ne s’ouvrent pas avec Windows.", h1c("demarrage", "on"))]
+    if any(int(l[-1][:2], 16) % 2 for l in coupes):
+        return [Constat("attention", "Démarrage", "Coupé dans le Gestionnaire des tâches, onglet Démarrage : réactive h1c là-bas.")]
+    return [Constat("bon", "Démarrage", "La barre et les bureaux s’ouvrent avec Windows.")]
+
+
+def ciel():
+    vus = []
+    if not PYTHON_CIEL.exists():
+        vus.append(Constat("panne", "Ciel", "Son Python manque sur le disque G: (G:\\h1c\\voix\\env). Vérifie que G: est branché."))
+    if not (BARRE / "voix/ciel.py").exists():
+        vus.append(Constat("panne", "Ciel", "Le fichier voix\\ciel.py manque : recopie dev/h1c/voix dans le dossier h1c."))
+    code, sortie = lancer(MAISON / ".local/bin/h1c-ciel")
+    if code or not sortie.startswith("agent\t"):
+        vus.append(Constat("panne", "Ciel", "h1c-ciel ne donne plus l’état des agents."))
+    return vus or [Constat("bon", "Ciel", "Ses fichiers sont là et l’état des agents arrive.")]
+
+
+def tmux_accepte(conf):
+    with tempfile.TemporaryDirectory() as salle:
+        prise = ("tmux", "-S", f"{salle}/prise", "-f", "/dev/null")
+        code, _ = lancer(*prise, "new-session", "-d", ";", "source-file", conf)
+        lancer(*prise, "kill-server")
+    return code == 0
+
+
+def atelier():
+    conf = MAISON / ".config/atelier/tmux.conf"
+    if not shutil.which("tmux"):
+        return [Constat("panne", "Atelier", "tmux n’est pas installé : sudo apt install tmux")]
+    if not tmux_accepte(conf):
+        return [Constat("panne", "Atelier", f"tmux refuse {conf}.")]
+    if lancer("bash", "-n", MAISON / ".local/bin/atelier")[0]:
+        return [Constat("panne", "Atelier", "Le script atelier contient une erreur.")]
+    return [Constat("bon", "Atelier", "tmux et ses réglages sont valables.")]
+
+
+def commandes():
+    chemins = [MAISON / ".local/bin" / n for n in COMMANDES]
+    absents = [c.name for c in chemins if not c.exists()]
+    figes = [c for c in chemins if c.exists() and not os.access(c, os.X_OK)]
+    if absents:
+        return [Constat("panne", "Commandes", f"Absentes de ~/.local/bin : {', '.join(absents)}.")]
+    if figes:
+        noms = ", ".join(c.name for c in figes)
+        return [Constat("panne", "Commandes", f"Pas exécutables : {noms}.", lambda: [c.chmod(0o755) for c in figes])]
+    return [Constat("bon", "Commandes", "Toutes présentes.")]
+
+
+def liens():
+    casses = [p.name for p in (MAISON / ".local/bin").iterdir() if p.is_symlink() and not p.exists()]
+    if casses:
+        return [Constat("attention", "Liens", f"Dans ~/.local/bin, ces liens ne mènent nulle part : {', '.join(sorted(casses))}. Supprime-les s’ils ne servent plus.")]
+    return [Constat("bon", "Liens", "Aucun lien cassé dans ~/.local/bin.")]
+
+
+def reglages():
+    vus = []
+    try:
+        services = json.loads(lire(MAISON / ".config/h1c/services.json"))
+        juste = all(s["nom"] and (s.get("site") or s.get("depot")) for s in services)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        juste = False
+    if not juste:
+        vus.append(Constat("attention", "Réglages", "~/.config/h1c/services.json est absent ou mal écrit : Ciel ne suit plus tes sites."))
+    regles = lire(BARRE / "regles").split()
+    if any(l.partition("=")[2] not in ("oui", "non") for l in regles):
+        vus.append(Constat("attention", "Réglages", "Le fichier regles de la barre est mal écrit : refais tes choix avec h1c reglages."))
+    mode = next((l[5:] for l in lire(BARRE / "mode").splitlines() if l.startswith("mode=")), "normal")
+    if mode not in MODES:
+        vus.append(Constat("attention", "Réglages", "Le mode enregistré est inconnu : h1c mode normal"))
+    return vus or [Constat("bon", "Réglages", "Les fichiers se lisent bien.")]
+
+
+def terminal():
+    if LIGNE not in lire(MAISON / ".zshrc").splitlines():
+        return [Constat("attention", "Terminal", f"$CIBLE ne marchera pas : ajoute cette ligne à la fin de ~/.zshrc : {LIGNE}")]
+    if not (MAISON / ".config/h1c/mission.zsh").exists():
+        return [Constat("panne", "Terminal", "~/.config/h1c/mission.zsh a disparu : $CIBLE et le journal ne marchent plus.")]
+    if any(lancer("zsh", "-n", MAISON / f)[0] for f in (".zshrc", ".config/h1c/mission.zsh")):
+        return [Constat("panne", "Terminal", "Erreur d’écriture dans ~/.zshrc ou mission.zsh : lance zsh -n ~/.zshrc")]
+    return [Constat("bon", "Terminal", "Lit la mission en cours.")]
+
+
+def mission():
+    affichee = BARRE / "cible"
+    champs = lire(MISSION).rstrip("\n").split("\t")
+    voulu = "\t".join(champs[:2]) + "\n" if len(champs) == 4 else ""
+    if voulu and not pathlib.Path(champs[2]).is_dir():
+        return [Constat("attention", "Mission", f"Le dossier {champs[2]} a disparu. Termine avec : h1c cible fin")]
+    if lire(affichee) == voulu:
+        return [Constat("bon", "Mission", f"En cours : {champs[1]}." if voulu else "Aucune en cours.")]
+
+    def recaler():
+        if voulu:
+            affichee.write_text(voulu)
+        else:
+            affichee.unlink()
+
+    return [Constat("panne", "Mission", "La barre et les terminaux ne voient pas la même mission.", recaler)]
+
+
+def disque():
+    vus = []
+    for nom, chemin in (("C:", "/mnt/c"), ("Ubuntu", "/")):
+        libre = shutil.disk_usage(chemin).free // 2**30
+        etat = "panne" if libre < 5 else "attention" if libre < 20 else "bon"
+        vus.append(Constat(etat, f"Disque {nom}", f"{libre} Go libres." + ("" if etat == "bon" else " Fais de la place.")))
+    return vus
+
+
+def claude():
+    try:
+        connecte = json.loads(lancer(MAISON / ".local/bin/claude", "auth", "status")[1])["loggedIn"] is True
+    except (ValueError, KeyError, TypeError):
+        connecte = False
+    if connecte:
+        return [Constat("bon", "Claude", "Connecté.")]
+    return [Constat("panne", "Claude", "Pas connecté : lance claude auth login")]
+
+
+def pdf():
+    if any(pathlib.Path("/mnt/c", n).exists() for n in NAVIGATEURS):
+        return [Constat("bon", "Rapports PDF", "Edge ou Chrome est là.")]
+    return [Constat("attention", "Rapports PDF", "Ni Edge ni Chrome : seul le rapport Markdown marchera.")]
+
+
+CONTROLES = [programmes, pilote, demarrage, ciel, atelier, commandes, liens, reglages, terminal, mission, disque, claude, pdf]
+
+
+def essayer(controle):
+    try:
+        return controle()
+    except Exception as e:
+        return [Constat("panne", controle.__name__.capitalize(), f"Vérification impossible : {type(e).__name__}.")]
+
+
+def examiner():
+    with concurrent.futures.ThreadPoolExecutor(4) as f:
+        return [c for vus in f.map(essayer, CONTROLES) for c in vus]
+
+
+def montrer(constats):
+    for c in constats:
+        print(f"{SIGNES[c.etat]} {c.sujet:<16} {c.detail}")
+
+
+def consulter(mots):
+    if mots not in ([], ["reparer"]):
+        print("h1c docteur : tout vérifier\nh1c docteur reparer : réparer ce qui est sans risque", file=sys.stderr)
+        return 2
+    constats = examiner()
+    reparables = [c for c in constats if c.reparer]
+    if mots and reparables:
+        for c in reparables:
+            print(f"Je répare : {c.sujet}. {c.detail}")
+            c.reparer()
+        time.sleep(2)
+        constats, reparables = examiner(), []
+        print()
+    montrer(constats)
+    reste = [c for c in constats if c.etat != "bon"]
+    print()
+    if reparables:
+        print(f"Je peux réparer {len(reparables)} point(s) sans risque : h1c docteur reparer")
+    if len(reste) > len(reparables):
+        print(f"{len(reste) - len(reparables)} point(s) à voir par toi-même, la marche à suivre est au-dessus.")
+    if not reste:
+        print("Tout va bien.")
+    return int(any(c.etat == "panne" for c in constats))
+
+
+if __name__ == "__main__":
+    sys.exit(consulter(sys.argv[1:]))

@@ -6,6 +6,7 @@ pub mod couleurs;
 pub mod direct;
 pub mod feuille;
 pub mod format;
+pub mod garde;
 pub mod genie;
 pub mod infos;
 pub mod messages;

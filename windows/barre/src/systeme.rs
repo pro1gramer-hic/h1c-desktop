@@ -50,6 +50,10 @@ pub fn prenom() -> &'static str {
     PRENOM.get_or_init(|| lire("prenom").trim().to_string())
 }
 
+pub fn marche() -> u64 {
+    unsafe { GetTickCount64() }
+}
+
 pub fn seul(programme: impl AsRef<OsStr>) -> Command {
     let mut c = Command::new(programme);
     c.stdin(Stdio::null())

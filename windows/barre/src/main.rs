@@ -26,6 +26,7 @@ mod systeme;
 mod voix;
 mod vues;
 
+use h1c_barre::garde;
 use h1c_barre::touches::Ordre;
 use std::process::ExitCode;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
@@ -80,6 +81,19 @@ fn ecrire(t: &str) -> bool {
     }
 }
 
+fn garder() -> bool {
+    let d = systeme::dossier();
+    let marche = systeme::marche();
+    for (nom, classe) in [("barre", w!("h1c-barre")), ("bureaux", w!("h1c-bureaux"))] {
+        let vivant = unsafe { FindWindowW(classe, None) }.is_ok();
+        let arret = d.join(format!("arret-{nom}")).exists();
+        if garde::a_relancer(arret, vivant, marche) {
+            let _ = systeme::seul(d.join(format!("h1c-{nom}.exe"))).spawn();
+        }
+    }
+    true
+}
+
 fn main() -> ExitCode {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let mots: Vec<String> = std::env::args().skip(1).collect();
@@ -108,6 +122,7 @@ fn main() -> ExitCode {
         ["lanceur"] => commander(Ordre::Lanceur),
         ["neuf"] => commander(Ordre::Neuf),
         ["quitter"] => ordre(application::QUITTER),
+        ["garde"] => garder(),
         ["palette", nom @ ("fond" | "arcade" | "modele")] => {
             application::garder_palette(nom).is_ok() && {
                 ordre(application::RELIRE);

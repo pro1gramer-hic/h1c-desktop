@@ -27,3 +27,26 @@ def test_raccourcis_dans_l_aide(h1c):
 
 def test_raccourcis_refuse_un_mot_en_trop(h1c):
     assert h1c("raccourcis", "x").returncode == 1
+
+
+def test_eteindre_la_barre_laisse_une_marque(h1c, tmp_path):
+    r = h1c("barre", "off")
+    assert (r.returncode, r.stdout) == (0, "recu:quitter\n")
+    assert (tmp_path / "AppData/Local/h1c/arret-barre").exists()
+
+
+def test_rallumer_la_barre_retire_la_marque(h1c, tmp_path):
+    marque = tmp_path / "AppData/Local/h1c/arret-barre"
+    marque.touch()
+    assert h1c("barre", "on").returncode == 0
+    assert not marque.exists()
+
+
+def test_eteindre_les_bureaux_laisse_une_marque(h1c, tmp_path):
+    dossier = tmp_path / "AppData/Local/h1c"
+    (dossier / "h1c-bureaux.exe").write_text("#!/bin/sh\n")
+    (dossier / "h1c-bureaux.exe").chmod(0o755)
+    assert h1c("bureaux", "off").returncode == 0
+    assert (dossier / "arret-bureaux").exists()
+    assert h1c("bureaux", "on").returncode == 0
+    assert not (dossier / "arret-bureaux").exists()

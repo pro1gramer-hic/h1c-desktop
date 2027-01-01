@@ -17,6 +17,14 @@ cd /mnt/c
 erreur() { echo "$*" >&2; exit 1; }
 inscrire() { "$registre" add "$run" /v "$1" /t REG_SZ /d "\"$(wslpath -w "$2")\"${3:+ $3}" /f >/dev/null; }
 rayer() { "$registre" delete "$run" /v "$1" /f >/dev/null 2>&1 || true; }
+planifier() {
+  powershell "\$ErrorActionPreference='Stop'; \$u=\"\$env:USERDOMAIN\\\$env:USERNAME\"
+\$o=@{Execute='$(wslpath -w "$2")'}; if ('${3:-}') { \$o.Argument='${3:-}' }
+\$s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 4
+\$t=@(New-ScheduledTaskTrigger -AtLogOn -User \$u); if ('${4:-}') { \$t+=New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes ${4:-1}) }
+Register-ScheduledTask -TaskName '$1' -Force -Action (New-ScheduledTaskAction @o) -Trigger \$t -Principal (New-ScheduledTaskPrincipal -UserId \$u -LogonType Interactive -RunLevel Limited) -Settings \$s | Out-Null"
+}
+deplanifier() { powershell "Unregister-ScheduledTask -TaskName '$1' -Confirm:\$false -ErrorAction SilentlyContinue"; }
 lancer() { setsid -f "$1" >/dev/null 2>&1 </dev/null; }
 piloter() { "$barre" pilote "$@" </dev/null; }
 powershell() {
@@ -128,13 +136,13 @@ choisir_code() {
 quoi=${1:-aide}
 [[ $# -gt 0 ]] && shift
 case "$quoi ${1:-}" in
-  "bureaux on") lancer "$bureaux" ;;
-  "bureaux off") "$bureaux" ramener ;;
+  "bureaux on") rm -f "$dossier/arret-bureaux"; lancer "$bureaux" ;;
+  "bureaux off") : > "$dossier/arret-bureaux"; "$bureaux" ramener ;;
   "bureau "[1-9]) "$bureaux" aller "$1" || erreur "Les bureaux sont éteints : h1c bureaux on" ;;
-  "barre on") lancer "$barre" ;;
-  "barre off") "$barre" quitter || true ;;
-  "demarrage on") inscrire h1c-bureaux "$bureaux"; inscrire h1c-barre "$barre" demarrage; echo "Les barres et les bureaux s'ouvriront avec Windows." ;;
-  "demarrage off") rayer h1c-bureaux; rayer h1c-barre; echo "Plus rien ne s'ouvrira tout seul." ;;
+  "barre on") rm -f "$dossier/arret-barre"; lancer "$barre" ;;
+  "barre off") : > "$dossier/arret-barre"; "$barre" quitter || true ;;
+  "demarrage on") inscrire h1c-bureaux "$bureaux"; inscrire h1c-barre "$barre" demarrage; planifier h1c-bureaux "$bureaux"; planifier h1c-barre "$barre" demarrage; planifier h1c-garde "$barre" garde 1; echo "Les barres et les bureaux s'ouvriront avec Windows." ;;
+  "demarrage off") rayer h1c-bureaux; rayer h1c-barre; deplanifier h1c-bureaux; deplanifier h1c-barre; deplanifier h1c-garde; echo "Plus rien ne s'ouvrira tout seul." ;;
   "palette fond" | "palette arcade" | "palette modele") "$barre" palette "$1" ;;
   "mode "?* | "ciel "?* | "veille " | "briefing " | "accueil " | "reglages " | "raccourcis " | "wifi " | "bluetooth " | "reglage "?*)
     "$barre" "$quoi" "$@" || erreur "Demande inconnue (h1c aide), ou barre éteinte (h1c barre on)." ;;
